@@ -79,6 +79,12 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:8px 4px;bord
     <p class="note" style="margin:0 0 10px" id="sendTxt"></p>
     <button class="btn" id="sendBtn">Enviar a Claude</button>
   </div>
+  <div class="card send hide" id="pwCard">
+    <h3>Tus datos están protegidos</h3>
+    <p class="note" style="margin:0 0 10px">Escribe la contraseña que te dio Claude. Solo hace falta una vez en este móvil.</p>
+    <input id="pwIn" type="password" autocomplete="current-password" placeholder="Contraseña" autocapitalize="none">
+    <button class="btn" id="pwOk" style="margin-top:8px">Cargar mis datos</button>
+  </div>
   <div class="kpis">
     <div class="kpi"><span>Facturado 2026</span><b class="num" id="kFact">0 €</b></div>
     <div class="kpi"><span>Nóminas (bruto)</span><b class="num" id="kNom">0 €</b></div>
@@ -123,6 +129,8 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:8px 4px;bord
     <button class="btn sec" id="dImportFile">Cargar datos desde archivo</button>
     <button class="btn sec" id="dImportPaste">Cargar datos pegando texto</button>
     <button class="btn sec" id="dCopyAll">Copiar todo para Claude</button>
+    <button class="btn sec" id="dSync">Actualizar ahora con lo de Claude</button>
+    <button class="btn sec" id="dPwForget">Olvidar la contraseña en este móvil</button>
     <button class="btn del" id="dWipe">Borrar todos los datos</button>
     <input type="file" id="dFile" accept=".json,application/json,text/plain" class="hide">
   </div>
@@ -145,13 +153,14 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:8px 4px;bord
 
 <script>
 "use strict";
-const APP_VERSION="1.1 · 05/12/2026";
+const APP_VERSION="1.2 · 05/12/2026";
 // Enlace del botón «Claude» (chat del proyecto). Sin datos personales en este archivo.
 const CLAUDE_URL="https://claude.ai/code/project/chan_01Gvcue517yaozcFyPmwKgij";
 // Bitácora de decisiones (la más reciente arriba). Sin datos personales.
 const BITACORA=[
+ ["05 dic","Idea de Casto: contraseña. Claude publica tus datos cifrados (datos.enc, AES-256 con contraseña larga) y la app los descarga y descifra sola; se escribe la contraseña una vez por móvil. Sin contraseña el archivo no se puede leer."],
  ["05 dic","Carga de datos con un código corto o un enlace que prepara Claude (#datos=…); lo que va tras # no se envía a GitHub."],
- ["05 dic","Primera versión en GitHub Pages (castuo81.github.io/Fiscalidad). Página pública pero vacía: los datos viven solo en el móvil (localStorage). Se cargan desde un archivo o texto que prepara Claude, y se envían con «Enviar a Claude»."],
+ ["05 dic","Primera versión en GitHub Pages (castuo81.github.io/Fiscalidad). Página pública sin datos legibles: los datos se guardan en el móvil (localStorage). Se cargan desde un archivo o texto que prepara Claude, y se envían con «Enviar a Claude»."],
  ["05 dic","Sin funciones que necesitan Claude dentro de la página (leer fotos, guardar en carpetas): eso se hace enviando el texto al chat del proyecto."],
  ["05 dic","Pestañas: Inicio, Facturas, Gastos y Más (nóminas, pendientes, renta, copia de datos y bitácora). Botón + para añadir."]
 ];
@@ -338,6 +347,32 @@ $("gCsv").onclick=()=>{const k=["fecha","proveedor","concepto","base","iva","tot
  const csv="﻿"+k.join(";")+"\n"+gastosFiltrados().map(g=>k.map(x=>cell(typeof g[x]==="number"?String(g[x]).replace(".",","):g[x])).join(";")).join("\n");
  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="gastos_2026"+(gQ?"_"+gQ+"T":"")+".csv";document.body.appendChild(a);a.click();a.remove()};
 
+// ===== Datos cifrados que publica Claude (datos.enc) =====
+// El archivo del repositorio está cifrado (AES-GCM, clave PBKDF2 600.000 vueltas). Sin la contraseña no se puede leer.
+const PWK=LS+"_pw";
+const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function descifrar(enc,pw){const base=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
+ const key=await crypto.subtle.deriveKey({name:"PBKDF2",salt:b64(enc.salt),iterations:enc.iter,hash:"SHA-256"},base,{name:"AES-GCM",length:256},false,["decrypt"]);
+ const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(enc.iv)},key,b64(enc.ct));return JSON.parse(new TextDecoder().decode(pt))}
+function fusionar(x){// lo de Claude manda; se conservan los cambios del móvil aún sin enviar
+ const borr=new Set(D.borrados.map(b=>b.col+"/"+b.id));
+ ["facturas","gastos","nominas","pendientes"].forEach(c=>{if(!Array.isArray(x[c]))return;const loc=D[c].filter(r=>r.env===false);const ids=new Set(loc.map(r=>r.id));
+  D[c]=x[c].filter(r=>!ids.has(r.id)&&!borr.has(c+"/"+r.id)).map(r=>Object.assign({},r,{env:true})).concat(loc)});
+ if(x.renta&&!(D.renta&&D.renta.env===false))D.renta=Object.assign({estimacion:"",nota:""},x.renta,{env:true});
+ D.sync=x.actualizado||Date.now();save()}
+let ENC=null;
+async function sincronizar(manual){try{const r=await fetch("datos.enc?t="+Date.now(),{cache:"no-store"});if(!r.ok){if(manual)toast("No hay datos de Claude");return}ENC=await r.json()}catch(e){if(manual)toast("Sin conexión");return}
+ let pw="";try{pw=localStorage.getItem(PWK)||""}catch(e){}
+ if(!pw){$("pwCard").classList.remove("hide");return}
+ try{const x=await descifrar(ENC,pw);$("pwCard").classList.add("hide");if(manual||!D.sync||(x.actualizado||0)>D.sync){fusionar(x);if(manual)toast("Datos al día")}}
+ catch(e){try{localStorage.removeItem(PWK)}catch(_){}$("pwCard").classList.remove("hide");toast("La contraseña no vale")}}
+$("pwOk").onclick=async()=>{const pw=$("pwIn").value.trim();if(!pw||!ENC)return;$("pwOk").disabled=true;$("pwOk").textContent="Comprobando…";
+ try{const x=await descifrar(ENC,pw);try{localStorage.setItem(PWK,pw)}catch(_){}fusionar(x);$("pwCard").classList.add("hide");$("pwIn").value="";toast("Datos cargados")}
+ catch(e){toast("Contraseña incorrecta")}$("pwOk").disabled=false;$("pwOk").textContent="Cargar mis datos"};
+$("dSync").onclick=()=>sincronizar(true);
+$("dPwForget").onclick=()=>{try{localStorage.removeItem(PWK)}catch(_){}toast("Contraseña olvidada")};
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")sincronizar(false)});
+
 // ===== Arranque, modo app y auto-actualización =====
 $("claudeLink").href=CLAUDE_URL;
 // Carga por enlace: https://castuo81.github.io/Fiscalidad/#datos=CÓDIGO (lo que va tras # no sale del móvil)
@@ -349,6 +384,7 @@ async function checkV(){try{const r=await fetch("version.txt?t="+Date.now(),{cac
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")checkV()});
 checkV();
 render();
+sincronizar(false);
 </script>
 </body>
 </html>
