@@ -145,11 +145,12 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:8px 4px;bord
 
 <script>
 "use strict";
-const APP_VERSION="1.0 · 05/12/2026";
+const APP_VERSION="1.1 · 05/12/2026";
 // Enlace del botón «Claude» (chat del proyecto). Sin datos personales en este archivo.
 const CLAUDE_URL="https://claude.ai/code/project/chan_01Gvcue517yaozcFyPmwKgij";
 // Bitácora de decisiones (la más reciente arriba). Sin datos personales.
 const BITACORA=[
+ ["05 dic","Carga de datos con un código corto o un enlace que prepara Claude (#datos=…); lo que va tras # no se envía a GitHub."],
  ["05 dic","Primera versión en GitHub Pages (castuo81.github.io/Fiscalidad). Página pública pero vacía: los datos viven solo en el móvil (localStorage). Se cargan desde un archivo o texto que prepara Claude, y se envían con «Enviar a Claude»."],
  ["05 dic","Sin funciones que necesitan Claude dentro de la página (leer fotos, guardar en carpetas): eso se hace enviando el texto al chat del proyecto."],
  ["05 dic","Pestañas: Inicio, Facturas, Gastos y Más (nóminas, pendientes, renta, copia de datos y bitácora). Botón + para añadir."]
@@ -318,7 +319,10 @@ $("dCopyAll").onclick=()=>{const c=JSON.parse(JSON.stringify(D));delete c.borrad
 
 // ===== Copia, carga y borrado =====
 $("dExport").onclick=()=>{const blob=new Blob([JSON.stringify(D,null,1)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="fiscalidad_copia_"+today()+".json";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast("Copia descargada")};
-function importar(txt){let x;try{const i=txt.indexOf("{");x=JSON.parse(txt.slice(i))}catch(e){toast("El texto no es válido");return}
+async function desdeCodigo(code){code=code.replace(/^.*datos=/s,"").replace(/[^A-Za-z0-9_-]/g,"");const b=atob(code.replace(/-/g,"+").replace(/_/g,"/")+"===".slice((code.length+3)%4));
+ const u=Uint8Array.from(b,c=>c.charCodeAt(0));const st=new Blob([u]).stream().pipeThrough(new DecompressionStream("deflate-raw"));return await new Response(st).text()}
+async function importar(txt){let x;txt=String(txt||"").trim();
+ try{if(!txt.startsWith("{")&&!txt.includes('"facturas"'))txt=await desdeCodigo(txt);const i=txt.indexOf("{");x=JSON.parse(txt.slice(i))}catch(e){toast("El texto o código no es válido");return}
  const cols=["facturas","gastos","nominas","pendientes"].filter(c=>Array.isArray(x[c]));
  if(!cols.length&&!x.renta){toast("No hay datos que cargar");return}
  const resumen=cols.map(c=>x[c].length+" "+c).join(", ");
@@ -328,7 +332,7 @@ function importar(txt){let x;try{const i=txt.indexOf("{");x=JSON.parse(txt.slice
  D.borrados=[];save();closeSheet();toast("Datos cargados");go("inicio")}
 $("dImportFile").onclick=()=>$("dFile").click();
 $("dFile").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(importar).finally(()=>e.target.value="")};
-$("dImportPaste").onclick=()=>{openSheet('<h3>Pega aquí los datos</h3><p class="note">El texto que te da Claude (empieza por {).</p><textarea id="impT" rows="8"></textarea><button class="btn" id="impOk" style="margin-top:10px">Cargar</button><button class="btn sec" data-close>Cancelar</button>');$("impOk").onclick=()=>importar($("impT").value)};
+$("dImportPaste").onclick=()=>{openSheet('<h3>Pega aquí los datos</h3><p class="note">El código o el texto que te da Claude.</p><textarea id="impT" rows="8"></textarea><button class="btn" id="impOk" style="margin-top:10px">Cargar</button><button class="btn sec" data-close>Cancelar</button>');$("impOk").onclick=()=>importar($("impT").value)};
 $("dWipe").onclick=()=>{if(confirm("¿Borrar TODOS los datos de este móvil? Haz antes una copia."))if(confirm("¿Seguro?")){D=EMPTY();save();toast("Datos borrados")}};
 $("gCsv").onclick=()=>{const k=["fecha","proveedor","concepto","base","iva","total","categoria"];const cell=v=>'"'+String(v??"").replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"';
  const csv="﻿"+k.join(";")+"\n"+gastosFiltrados().map(g=>k.map(x=>cell(typeof g[x]==="number"?String(g[x]).replace(".",","):g[x])).join(";")).join("\n");
@@ -336,6 +340,8 @@ $("gCsv").onclick=()=>{const k=["fecha","proveedor","concepto","base","iva","tot
 
 // ===== Arranque, modo app y auto-actualización =====
 $("claudeLink").href=CLAUDE_URL;
+// Carga por enlace: https://castuo81.github.io/Fiscalidad/#datos=CÓDIGO (lo que va tras # no sale del móvil)
+if(location.hash.startsWith("#datos=")){const h=location.hash;history.replaceState(null,"",location.pathname);setTimeout(()=>importar(h),300)}
 try{if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js")}catch(e){}
 let APPV=null;
 async function checkV(){try{const r=await fetch("version.txt?t="+Date.now(),{cache:"no-store"});if(!r.ok)return;const v=(await r.text()).trim();if(APPV===null){APPV=v;return}
